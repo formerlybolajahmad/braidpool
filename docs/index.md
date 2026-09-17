@@ -1,5 +1,6 @@
 # Braidpool Documentation
 
+* [Getting Started: Run Braidpool Without a Miner](MINING_GETTING_STARTED.md) is the on-ramp if you have no Bitcoin node and have never mined
 * [Overview](overview.md) is a high-level overview of the braidpool project
 * [General Considerations](general_considerations.md) discusses some of the design decisions for any
   decentarlized mining pool

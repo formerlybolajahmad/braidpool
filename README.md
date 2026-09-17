@@ -16,7 +16,11 @@ The goals of the pool are:
 
 # Running the node
 
-Kindly refer to our [setup documentation](docs/braidpool_setup.md) for all the setup instructions and dependencies beforehand.
+Never mined, and do not have a Bitcoin node? Start here:
+
+- [Getting Started: Run Braidpool Without a Miner](docs/MINING_GETTING_STARTED.md) — Path 1 is the Python simulator and tests. Path 2 is laptop CPU mining on CPUNet.
+
+Kindly refer to our [setup documentation](docs/braidpool_setup.md) for Bitcoin IPC, Cap'n Proto, and full node flags.
 
 # Running the CPUnet testing node using nix-script
 

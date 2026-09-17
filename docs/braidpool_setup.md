@@ -1,5 +1,9 @@
 # IPC Braidpool
 
+If you have never mined and do not yet run Bitcoin Core, start with
+[Getting Started: Run Braidpool Without a Miner](MINING_GETTING_STARTED.md)
+instead of this page. This document is the IPC / CPUNet build reference.
+
 Braidpool uses Inter-Process Communication (IPC) to connect with Bitcoin Core using UNIX domain sockets for efficient, low-latency communication compared to traditional ZMQ or RPC methods.
 
 ## Prerequisites
