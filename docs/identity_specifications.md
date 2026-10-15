@@ -2,7 +2,7 @@
 
 Beads replace blocks, and every bead must be attributable to the node that produced it.
 That attribution is `CommittedMetadata::comm_pub_key`, and the bead is authenticated by
-`UnCommittedMetadata::signature`. The party that is paid is identified separately, by `payout_address.`
+`UnCommittedMetadata::signature`. The party that is paid is identified separately, by `payout_address`.
 
 **Rule.** Braidpool supports exactly one public-key format and exactly one signature
 scheme for anything it defines itself:
@@ -183,6 +183,10 @@ Operators can extend the list, or drop the built-in part:
 
 The list is installed once at startup. It is empty in unit tests, so test fixtures that use
 secret 1 keep working.
+
+The list applies to beads and to the node's own key. It is not part of the peer policy: a peer
+whose `PeerId` carries a denied key can still connect, and any bead it signs itself is
+rejected, while beads it merely relays are judged by their own authors' keys.
 
 ## libp2p peer key
 
@@ -367,6 +371,15 @@ parents, timestamps and strings are length-prefixed by consensus encoding.
 (and so the key). In normal mode the coinbase OP_RETURN carries only a short commitment,
 and no check ties the full committed metadata, including `comm_pub_key` and
 `payout_address`, to the header. This is important question for payouts.
+
+**Decided in code, for the reviewer to confirm.** Three questions that were open earlier are
+now settled in the implementation; please check the reasoning in the linked sections.
+
+- One bead key is exactly one `PeerId`: the libp2p key is derived from the even-y form of the
+  secret (see [libp2p peer key](#libp2p-peer-key)).
+- ECDH never guesses the parity of an x-only key: every static and ephemeral key is
+  normalised (see [ECIES](#ecies-between-mining-nodes)).
+- Keys whose secrets are public are refused (see [Denied keys](#denied-keys)).
 
 ---
 
