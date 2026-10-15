@@ -1,0 +1,16 @@
+# Phase 1 spike: libp2p identity derived from a secp256k1 secret.
+# Standalone on purpose (empty [workspace]) so it never joins the braidpool workspace.
+[package]
+name = "libp2p-secp256k1-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+libp2p = { version = "0.55.0", features = ["identify", "quic", "tokio", "ping", "macros", "floodsub", "secp256k1", "ed25519"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+futures = "0.3"
+hex = "0.4"
+secp256k1 = { version = "0.29", features = ["global-context"] }
