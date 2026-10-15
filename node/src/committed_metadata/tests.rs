@@ -179,10 +179,8 @@ fn test_committed_metadata_default() {
         metadata.payout_address,
         data.payout_addresses.default.as_str()
     );
-    assert_eq!(
-        metadata.comm_pub_key,
-        parse_public_key(&data.public_keys.default_committed)
-    );
+    // The default key is the unspendable placeholder, not a fixture key that can sign.
+    assert_eq!(metadata.comm_pub_key, placeholder_xonly_pubkey());
     assert_eq!(metadata.min_target, parse_target(data.targets.default_bits));
     assert_eq!(
         metadata.weak_target,
@@ -440,4 +438,20 @@ fn test_committed_metadata_consensus_txid_order_is_significant() {
         .build();
 
     assert_ne!(serialize(&metadata_ab), serialize(&metadata_ba));
+}
+
+#[test]
+fn placeholder_key_is_a_valid_point_and_not_the_generator() {
+    let key = placeholder_xonly_pubkey();
+    assert_eq!(key.to_string(), PLACEHOLDER_XONLY_PUBKEY_HEX);
+    assert_ne!(key, default_xonly_pubkey());
+    assert_eq!(CommittedMetadata::default().comm_pub_key, key);
+}
+
+#[test]
+fn placeholder_key_is_not_on_the_default_denylist_because_it_cannot_sign_anyway() {
+    // Nobody knows its secret, so there is nothing to deny; the signature check is what refuses it.
+    assert!(
+        !crate::miner_identity::KeyDenylist::known_secrets().contains(&placeholder_xonly_pubkey())
+    );
 }

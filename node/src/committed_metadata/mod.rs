@@ -11,14 +11,30 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::str::FromStr;
 
-/// secp256k1 generator G as a BIP340 x-only pubkey (even y). Used only as a
-/// deterministic `Default` so tests have a valid 32-byte key.
+/// secp256k1 generator G as a BIP340 x-only pubkey (even y). A test fixture only: its secret key
+/// is 1, so anyone can sign as it, and it is on the key denylist.
+#[cfg(test)]
 pub const DEFAULT_XONLY_PUBKEY_HEX: &str =
     "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 
-/// Parse the default x-only miner identity used in fixtures.
+/// Parse the generator-point test key used in fixtures.
+#[cfg(test)]
 pub fn default_xonly_pubkey() -> XOnlyPublicKey {
     XOnlyPublicKey::from_str(DEFAULT_XONLY_PUBKEY_HEX).expect("generator G is a valid x-only key")
+}
+
+/// The key a default-constructed `CommittedMetadata` carries until real fields are filled in: the
+/// BIP341 "nothing up my sleeve" point H. Nobody knows its secret key, so no signature can ever
+/// verify under it, and a bead that still carries it is rejected instead of looking like a real
+/// miner's. (Fixtures that need a key that can sign use `default_xonly_pubkey()` or a generated
+/// identity.)
+const PLACEHOLDER_XONLY_PUBKEY_HEX: &str =
+    "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0";
+
+/// The placeholder key. The constant is a valid curve point, checked by a test.
+fn placeholder_xonly_pubkey() -> XOnlyPublicKey {
+    XOnlyPublicKey::from_str(PLACEHOLDER_XONLY_PUBKEY_HEX)
+        .expect("the BIP341 NUMS point is a valid x-only key")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -92,7 +108,7 @@ impl Default for CommittedMetadata {
             parent_bead_timestamps: TimeVec(Vec::new()),
             payout_address: "bc1".to_string(),
             start_timestamp: Time::MIN,
-            comm_pub_key: default_xonly_pubkey(),
+            comm_pub_key: placeholder_xonly_pubkey(),
             min_target: CompactTarget::from_consensus(486604799),
             weak_target: CompactTarget::from_consensus(486604799),
             miner_ip: "127.0.0.1".to_string(),

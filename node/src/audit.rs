@@ -1,7 +1,7 @@
 use crate::bead::sign::extend_verified;
 use crate::bead::Bead;
 use crate::braid::{AddBeadStatus, Braid};
-use crate::committed_metadata::{default_xonly_pubkey, CommittedMetadata};
+use crate::committed_metadata::CommittedMetadata;
 #[cfg(test)]
 use crate::config::PoolNetwork;
 use crate::db::audit_db_handlers::AuditDBHandler;
@@ -49,7 +49,9 @@ fn create_genesis_bead_for_audit() -> Result<Bead, String> {
         nonce: 0,
     };
 
-    let public_key = default_xonly_pubkey();
+    // The genesis is signed by a throwaway identity: audit mode has no peers, so nothing compares
+    // this bead across nodes, and `sign_bead` would overwrite any other key anyway.
+    let identity = MinerIdentity::generate();
 
     // Create committed metadata with no parents
     let committed_metadata = CommittedMetadata {
@@ -59,7 +61,7 @@ fn create_genesis_bead_for_audit() -> Result<Bead, String> {
         payout_address: "bc1qgdjqv0av3q56jvd82tkdjpy7gdp9ut8tlqmgrpmv24sq90ecnvqqjwvw97"
             .to_string(),
         start_timestamp: genesis_time,
-        comm_pub_key: public_key,
+        comm_pub_key: identity.xonly(),
         min_target: CompactTarget::from_consensus(0x1d00ffff),
         weak_target: CompactTarget::from_consensus(0x1d00ffff),
         miner_ip: "system".to_string(),
@@ -78,7 +80,7 @@ fn create_genesis_bead_for_audit() -> Result<Bead, String> {
         committed_metadata,
         uncommitted_metadata,
     };
-    MinerIdentity::generate()
+    identity
         .sign_bead(&mut genesis_bead)
         .map_err(|e| format!("Failed to sign genesis bead: {e}"))?;
 

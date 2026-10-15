@@ -57,8 +57,6 @@ impl MinerIdentity {
         let secp = Secp256k1::new();
         let keypair = bitcoin::secp256k1::Keypair::from_secret_key(&secp, &secret);
         let (xonly, _) = keypair.x_only_public_key();
-        let xonly = XOnlyPublicKey::from_slice(&xonly.serialize())
-            .expect("keypair x-only serialize is valid");
         Self { secret, xonly }
     }
 

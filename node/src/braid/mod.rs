@@ -87,7 +87,17 @@ impl Braid {
 impl Braid {
     /// Attempts to extend the braid with the given bead.
     /// Returns true if the bead successfully extended the braid, false otherwise.
-    pub fn extend(&mut self, bead: &Bead) -> AddBeadStatus {
+    /// Add a bead whose signature and key have been checked. This is the way to extend the braid
+    /// from outside the crate.
+    pub fn extend_verified(&mut self, bead: crate::bead::sign::VerifiedBead<'_>) -> AddBeadStatus {
+        self.extend(bead.bead())
+    }
+
+    /// Add a bead **without** checking its signature.
+    ///
+    /// Not public on purpose: production code must go through [`Braid::extend_verified`] (or the
+    /// `extend_verified` function in `bead::sign`). Unit tests use this directly with fixtures.
+    pub(crate) fn extend(&mut self, bead: &Bead) -> AddBeadStatus {
         // If the braid is empty and bead has no parents, treat as genesis bead
         if self.beads.is_empty() && bead.committed_metadata.parents.is_empty() {
             tracing::debug!(

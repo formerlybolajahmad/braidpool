@@ -24,6 +24,8 @@ pub enum BeadSignError {
     Encode(String),
     /// The Schnorr signature does not match `comm_pub_key`.
     InvalidSignature,
+    /// `comm_pub_key` is on the key denylist (its secret is publicly known).
+    DeniedKey,
 }
 
 impl fmt::Display for BeadSignError {
@@ -33,6 +35,7 @@ impl fmt::Display for BeadSignError {
             BeadSignError::InvalidSignature => {
                 write!(f, "invalid Schnorr signature on uncommitted metadata")
             }
+            BeadSignError::DeniedKey => write!(f, "miner key is on the key denylist"),
         }
     }
 }
@@ -97,14 +100,48 @@ pub fn verify_uncommitted_signature(bead: &Bead) -> Result<(), BeadSignError> {
     let digest = uncommitted_sighash(bead)?;
     let secp = Secp256k1::verification_only();
     let msg = Message::from_digest(digest);
-    let xonly = secp256k1_xonly(&bead.committed_metadata.comm_pub_key);
-    secp.verify_schnorr(&bead.uncommitted_metadata.signature, &msg, &xonly)
-        .map_err(|_| BeadSignError::InvalidSignature)
+    secp.verify_schnorr(
+        &bead.uncommitted_metadata.signature,
+        &msg,
+        &bead.committed_metadata.comm_pub_key,
+    )
+    .map_err(|_| BeadSignError::InvalidSignature)
 }
 
-fn secp256k1_xonly(pk: &XOnlyPublicKey) -> bitcoin::secp256k1::XOnlyPublicKey {
-    bitcoin::secp256k1::XOnlyPublicKey::from_slice(&pk.serialize())
-        .expect("XOnlyPublicKey serialize is always a valid secp256k1 x-only key")
+/// A bead that has been checked: its Schnorr signature is valid under its own `comm_pub_key`,
+/// and that key is not on the denylist.
+///
+/// It borrows the bead, so holding one costs nothing. [`Braid::extend_verified`] accepts only this
+/// type and [`Braid::extend`] is not public, so outside this crate a bead cannot reach the DAG
+/// without passing through [`VerifiedBead::new`].
+#[derive(Debug, Clone, Copy)]
+pub struct VerifiedBead<'a>(&'a Bead);
+
+impl<'a> VerifiedBead<'a> {
+    /// Check `bead` against the process-wide key denylist.
+    ///
+    /// # Errors
+    /// [`BeadSignError::DeniedKey`] or [`BeadSignError::InvalidSignature`].
+    pub fn new(bead: &'a Bead) -> Result<Self, BeadSignError> {
+        Self::with_denylist(bead, crate::miner_identity::active_key_denylist())
+    }
+
+    /// [`VerifiedBead::new`] with an explicit denylist.
+    pub fn with_denylist(
+        bead: &'a Bead,
+        denylist: &crate::miner_identity::KeyDenylist,
+    ) -> Result<Self, BeadSignError> {
+        if denylist.contains(&bead.committed_metadata.comm_pub_key) {
+            return Err(BeadSignError::DeniedKey);
+        }
+        verify_uncommitted_signature(bead)?;
+        Ok(Self(bead))
+    }
+
+    /// The verified bead.
+    pub fn bead(&self) -> &'a Bead {
+        self.0
+    }
 }
 
 /// Reject beads whose uncommitted Schnorr signature is invalid or whose miner key is on the
@@ -119,13 +156,10 @@ pub fn extend_verified_with(
     bead: &Bead,
     denylist: &crate::miner_identity::KeyDenylist,
 ) -> AddBeadStatus {
-    if denylist.contains(&bead.committed_metadata.comm_pub_key) {
-        return AddBeadStatus::InvalidBead;
+    match VerifiedBead::with_denylist(bead, denylist) {
+        Ok(verified) => braid.extend_verified(verified),
+        Err(_) => AddBeadStatus::InvalidBead,
     }
-    if verify_uncommitted_signature(bead).is_err() {
-        return AddBeadStatus::InvalidBead;
-    }
-    braid.extend(bead)
 }
 
 /// Parse a committed miner pubkey: must be exactly 32 valid x-only bytes.
@@ -148,7 +182,7 @@ pub fn parse_schnorr_signature(bytes: &[u8]) -> Result<SchnorrSignature, String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::miner_identity::MinerIdentity;
+    use crate::miner_identity::{KeyDenylist, MinerIdentity};
     use crate::utils::create_test_bead;
     use bitcoin::consensus::{deserialize, serialize};
 
@@ -265,5 +299,67 @@ mod tests {
             extend_verified_with(&mut braid, &bead, &KeyDenylist::known_secrets()),
             AddBeadStatus::BeadAdded { .. }
         ));
+    }
+
+    fn signed_bead(index: u32) -> Bead {
+        let identity = MinerIdentity::generate();
+        let mut bead = create_test_bead(index, None);
+        identity.sign_bead(&mut bead).unwrap();
+        bead
+    }
+
+    #[test]
+    fn verified_bead_accepts_a_correctly_signed_bead() {
+        let bead = signed_bead(1);
+        let verified = VerifiedBead::with_denylist(&bead, &KeyDenylist::empty()).unwrap();
+        assert_eq!(verified.bead(), &bead);
+    }
+
+    #[test]
+    fn verified_bead_rejects_a_bead_changed_after_signing() {
+        let mut bead = signed_bead(1);
+        bead.block_header.nonce ^= 1;
+        assert_eq!(
+            VerifiedBead::with_denylist(&bead, &KeyDenylist::empty()).unwrap_err(),
+            BeadSignError::InvalidSignature
+        );
+    }
+
+    #[test]
+    fn verified_bead_rejects_a_denied_key_even_with_a_valid_signature() {
+        let bead = signed_bead(1);
+        let denylist = KeyDenylist::empty().with_key(bead.committed_metadata.comm_pub_key);
+        assert_eq!(
+            VerifiedBead::with_denylist(&bead, &denylist).unwrap_err(),
+            BeadSignError::DeniedKey
+        );
+        // the same bead is fine when its key is not denied
+        assert!(VerifiedBead::with_denylist(&bead, &KeyDenylist::empty()).is_ok());
+    }
+
+    #[test]
+    fn braid_extend_verified_takes_only_a_verified_bead() {
+        let mut braid = Braid::new(Vec::new(), crate::config::PoolNetwork::Cpunet);
+        let bead = signed_bead(1);
+        let verified = VerifiedBead::with_denylist(&bead, &KeyDenylist::empty()).unwrap();
+        assert!(matches!(
+            braid.extend_verified(verified),
+            AddBeadStatus::BeadAdded { .. }
+        ));
+    }
+
+    #[test]
+    fn a_bead_left_with_the_placeholder_key_never_verifies() {
+        // `CommittedMetadata::default()` carries a key nobody holds the secret for. Even a bead
+        // signed by someone else's secret, without `sign_bead` swapping the key in, fails.
+        let identity = MinerIdentity::generate();
+        let mut bead = create_test_bead(1, None);
+        bead.committed_metadata = crate::committed_metadata::CommittedMetadata::default();
+        sign_uncommitted_metadata(&mut bead, identity.secret_for_tests()).unwrap();
+        assert_eq!(
+            verify_uncommitted_signature(&bead),
+            Err(BeadSignError::InvalidSignature)
+        );
+        assert!(VerifiedBead::with_denylist(&bead, &KeyDenylist::empty()).is_err());
     }
 }

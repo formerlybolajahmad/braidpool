@@ -213,16 +213,46 @@ mod tests {
     }
 
     /// Insert one bead row with a 33-byte key and a DER-length signature, as old nodes wrote.
+    /// New databases refuse such a row (see the length checks), so the checks are switched off
+    /// for this insert, the way a database created before they existed would hold it.
     async fn insert_legacy_bead(pool: &SqlitePool, table: &str) {
-        let sql = if table == "Bead" {
+        if table != "Bead" {
+            return;
+        }
+        // The pragma is per connection, so use one connection for both statements.
+        let mut connection = pool.acquire().await.unwrap();
+        connection
+            .execute("PRAGMA ignore_check_constraints = ON")
+            .await
+            .unwrap();
+        connection.execute(&*bead_row_sql(33, 70)).await.unwrap();
+        connection
+            .execute("PRAGMA ignore_check_constraints = OFF")
+            .await
+            .unwrap();
+    }
+
+    /// SQL inserting one `Bead` row whose key and signature have the given byte lengths.
+    fn bead_row_sql(key_len: usize, signature_len: usize) -> String {
+        format!(
             "INSERT INTO Bead (hash, hashPrevBlock, hashMerkleRoot, payout_address, \
              start_timestamp, comm_pub_key, miner_ip, extranonce1, extranonce2, \
              broadcast_timestamp, signature) \
-             VALUES (x'01', x'02', x'03', x'04', 1, zeroblob(33), 'ip', 'a', 'b', 2, zeroblob(70))"
-        } else {
-            return;
-        };
-        pool.execute(sql).await.unwrap();
+             VALUES (x'01', x'02', x'03', x'04', 1, zeroblob({key_len}), 'ip', 'a', 'b', 2, \
+             zeroblob({signature_len}))"
+        )
+    }
+
+    /// SQL inserting one `AuditBead` row whose key and signature have the given byte lengths.
+    fn audit_bead_row_sql(key_len: usize, signature_len: usize) -> String {
+        format!(
+            "INSERT INTO AuditBead (composite_hash, block_hash, version, prev_block_hash, \
+             merkle_root, timestamp, bits, nonce, payout_address, start_timestamp, \
+             comm_pub_key, min_target, weak_target, miner_ip, extranonce1, extranonce2, \
+             broadcast_timestamp, signature, created_at) \
+             VALUES (x'01', x'02', 1, x'03', x'04', 1, 1, 1, 'a', 1, zeroblob({key_len}), 1, 1, \
+             'ip', 'a', 'b', 2, zeroblob({signature_len}), 1)"
+        )
     }
 
     #[tokio::test]
@@ -300,6 +330,54 @@ mod tests {
         let dir = unique_dir();
         let pool = init_audit_db(&dir).await.unwrap();
         assert_eq!(user_version(&pool).await, DB_FORMAT_VERSION);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bead_table_accepts_exactly_32_byte_keys_and_64_byte_signatures() {
+        let dir = unique_dir();
+        let pool = init_db(&dir).await.unwrap();
+        pool.execute(&*bead_row_sql(32, 64)).await.unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bead_table_refuses_a_key_or_signature_of_the_old_size() {
+        let dir = unique_dir();
+        let pool = init_db(&dir).await.unwrap();
+        // 33-byte compressed key, 65-byte uncompressed key, and one byte short or long
+        for key_len in [0, 31, 33, 65] {
+            assert!(
+                pool.execute(&*bead_row_sql(key_len, 64)).await.is_err(),
+                "a {key_len}-byte key must be refused"
+            );
+        }
+        // DER signatures are 70 to 72 bytes; also one byte short or long
+        for signature_len in [0, 63, 65, 70, 71, 72] {
+            assert!(
+                pool.execute(&*bead_row_sql(32, signature_len))
+                    .await
+                    .is_err(),
+                "a {signature_len}-byte signature must be refused"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn audit_bead_table_has_the_same_length_checks() {
+        let dir = unique_dir();
+        let pool = init_audit_db(&dir).await.unwrap();
+        pool.execute(&*audit_bead_row_sql(32, 64)).await.unwrap();
+        // a second row needs different unique values, so rebuild the table state per case
+        for (key_len, signature_len) in [(33, 64), (32, 70)] {
+            let sql =
+                audit_bead_row_sql(key_len, signature_len).replace("x'01', x'02'", "x'05', x'06'");
+            assert!(
+                pool.execute(&*sql).await.is_err(),
+                "key {key_len} / signature {signature_len} must be refused"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

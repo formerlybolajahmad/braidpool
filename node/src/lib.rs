@@ -26,7 +26,7 @@ pub const MAX_CACHED_TEMPLATES: usize = 90;
 pub const GLOBAL_JOB_STORE_CAPACITY: usize = 20;
 
 use crate::{
-    bead::Bead,
+    bead::{sign::extend_verified, Bead},
     braid::{AddBeadStatus, Braid},
     committed_metadata::{CommittedMetadata, TimeVec, TxIdVec},
     db::BraidpoolDBTypes,
@@ -297,6 +297,10 @@ pub struct SwarmHandler {
     miner_identity: Arc<MinerIdentity>,
 }
 impl SwarmHandler {
+    /// A handler that signs with a throwaway identity. Tests only: a real node must pass its
+    /// persistent identity to [`SwarmHandler::new_with_identity`], or its beads would be signed by
+    /// a different key on every run.
+    #[cfg(test)]
     pub fn new(
         braid_arc: Arc<tokio::sync::RwLock<Braid>>,
         db_command_sender: tokio::sync::mpsc::Sender<BraidpoolDBTypes>,
@@ -421,7 +425,7 @@ impl SwarmHandler {
             .map_err(|e| StratumErrors::InvalidShare {
                 reason: e.to_string(),
             })?;
-        let status = braid_data.extend(&weak_share);
+        let status = extend_verified(&mut braid_data, &weak_share);
         match status {
             AddBeadStatus::BeadAdded { promoted_orphans } => {
                 let new_tips: Vec<_> = braid_data.tips.iter().map(|&idx| idx).collect();
