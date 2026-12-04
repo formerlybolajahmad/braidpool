@@ -1,27 +1,38 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+use zeroize::{Zeroize, Zeroizing};
 
 pub const SECRET_FILE_MODE: u32 = 0o400;
 
+/// Length in bytes of a secret file: one secp256k1 secret key.
+pub const SECRET_LEN: usize = 32;
+
+/// Secret bytes that are overwritten with zeros when dropped.
+pub type SecretBytes = Zeroizing<[u8; SECRET_LEN]>;
+
 /// Read the secret key located at `path`, or create it with `generate`
 ///
-/// Will return the secret_bytes and `true`, if it had to be created.
+/// Will return the secret bytes and `true`, if it had to be created.
 /// If another process creates the file concurrently, this call reads instead.
+///
+/// # Errors
+/// Fails if the file exists but is not a regular file, is not exactly [`SECRET_LEN`] bytes,
+/// or cannot be read or written. An existing file is never replaced.
 pub fn read_or_create_secret(
     path: &Path,
-    generate: impl FnOnce() -> io::Result<Vec<u8>>,
-) -> io::Result<(Vec<u8>, bool)> {
+    generate: impl FnOnce() -> io::Result<SecretBytes>,
+) -> io::Result<(SecretBytes, bool)> {
     if let Some(bytes) = read_existing(path)? {
         return Ok((bytes, false));
     }
 
     let secret = generate()?;
-    match write_new_secret(path, &secret) {
+    match write_new_secret(path, &secret[..]) {
         Ok(()) => Ok((secret, true)),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => match read_existing(path)? {
             Some(bytes) => Ok((bytes, false)),
@@ -34,7 +45,7 @@ pub fn read_or_create_secret(
     }
 }
 
-fn read_existing(path: &Path) -> io::Result<Option<Vec<u8>>> {
+fn read_existing(path: &Path) -> io::Result<Option<SecretBytes>> {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -47,11 +58,36 @@ fn read_existing(path: &Path) -> io::Result<Option<Vec<u8>>> {
         ));
     }
     restrict_permissions(path, &meta)?;
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // Check the length before reading, so the bytes of a malformed file are never loaded.
+    let len = file.metadata()?.len();
+    if len != SECRET_LEN as u64 {
+        return Err(wrong_length(path, len));
     }
+    let mut secret: SecretBytes = Zeroizing::new([0u8; SECRET_LEN]);
+    file.read_exact(&mut secret[..])?;
+    // Refuse a file that grew between the length check and the read.
+    let mut extra = [0u8; 1];
+    let grew = file.read(&mut extra)? != 0;
+    extra.zeroize();
+    if grew {
+        return Err(wrong_length(path, file.metadata()?.len()));
+    }
+    Ok(Some(secret))
+}
+
+fn wrong_length(path: &Path, len: u64) -> io::Error {
+    io::Error::new(
+        ErrorKind::InvalidData,
+        format!(
+            "secret file at {} must be {SECRET_LEN} bytes, got {len}",
+            path.display()
+        ),
+    )
 }
 
 #[cfg(unix)]

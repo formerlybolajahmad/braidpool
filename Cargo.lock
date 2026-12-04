@@ -3838,6 +3838,7 @@ dependencies = [
  "hex",
  "if-addrs 0.13.4",
  "jsonrpsee",
+ "libc",
  "libp2p",
  "num",
  "rand 0.8.6",
@@ -3854,6 +3855,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

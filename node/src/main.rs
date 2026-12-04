@@ -69,6 +69,10 @@ use tokio::sync::{
 async fn main() -> Result<(), Box<dyn Error>> {
     // Initialize tracing with colors and module prefixes
     setup_tracing()?;
+    // Done before any secret is loaded, so a crash cannot write the miner key to disk.
+    if let Err(error) = node::miner_identity::disable_core_dumps() {
+        warn!(%error, "Could not disable core dumps; a crash may write the miner key to disk");
+    }
     // Parse CLI arguments
     let args = cli::Cli::parse();
     let network = match config::parse_network_name(&args.network) {

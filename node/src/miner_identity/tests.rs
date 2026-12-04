@@ -43,7 +43,7 @@ fn debug_omits_secret() {
     let debug = format!("{:?}", identity);
     assert!(debug.contains("pubkey"));
     assert!(!debug.contains("secret"));
-    assert!(!debug.contains(&hex::encode(identity.keypair.secret_bytes())));
+    assert!(!debug.contains(&hex::encode(identity.0.secret_bytes())));
 }
 
 #[test]
@@ -79,6 +79,18 @@ fn wrong_length_file_is_an_error_and_is_not_replaced() {
     let err = MinerIdentity::load_or_generate(&dir).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidData);
     assert_eq!(fs::read(&path).unwrap(), vec![1u8; 31]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oversized_file_is_an_error_and_is_not_replaced() {
+    let dir = unique_dir();
+    let path = dir.join(MINER_SECP256K1_FILENAME);
+    fs::write(&path, [1u8; 33]).unwrap();
+    let err = MinerIdentity::load_or_generate(&dir).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidData);
+    assert!(err.to_string().contains("got 33"), "{err}");
+    assert_eq!(fs::read(&path).unwrap(), vec![1u8; 33]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -168,7 +180,7 @@ fn loose_key_file_permissions_are_tightened() {
     let dir = unique_dir();
     let path = dir.join(MINER_SECP256K1_FILENAME);
     let original = MinerIdentity::generate();
-    fs::write(&path, original.keypair.secret_bytes()).unwrap();
+    fs::write(&path, original.0.secret_bytes()).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     let loaded = MinerIdentity::load_or_generate(&dir).unwrap();
     assert_eq!(loaded.pubkey(), original.pubkey());
